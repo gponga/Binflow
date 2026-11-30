@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.1",
+    "date": "2026-11-30",
+    "features": [],
+    "improvements": [
+      "Cabecera del panel: el nombre y la versión de BinFlow salen en amarillo, con una línea separadora debajo."
+    ]
+  },
+  {
     "version": "2.5.0",
     "date": "2026-11-24",
     "features": [

@@ -2,7 +2,7 @@
 
 Panel para **Adobe Premiere Pro** que ordena un proyecto de edición: coloca los bins y los archivos en disco con la misma estructura, y antes de tocar nada te enseña qué va a pasar.
 
-> **Estado: sin probar en un Premiere real.** La versión 2.5.0 se ha verificado con pruebas automáticas y con carpetas de prueba, no dentro de Premiere. Úsala con cuidado y avisa de cualquier fallo.
+> **Estado: sin probar en un Premiere real.** La versión 2.5.1 se ha verificado con pruebas automáticas y con carpetas de prueba, no dentro de Premiere. Úsala con cuidado y avisa de cualquier fallo.
 >
 > **Usa siempre una COPIA del proyecto**, nunca el original.
 

@@ -12,7 +12,7 @@
     var csInterface = new CSInterface();
     var nodeRequire = (window.cep_node && window.cep_node.require) || (typeof window.require === 'function' ? window.require : null);
     var engine = null;
-    var APP_VERSION = '2.5.0';
+    var APP_VERSION = '2.5.1';
     var updater = null;
 
     function getEngine() {

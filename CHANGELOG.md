@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.5.1 — 2026-11-30
+- Cabecera del panel: el nombre y la versión de BinFlow salen en amarillo, con una línea separadora debajo.
+
 ## 2.5.0 — 2026-11-24
 - Botón «Actualizar plugin»: BinFlow avisa cuando hay una versión nueva y se actualiza con un clic.
 - Antes de actualizar se guarda una copia de la versión actual; si algo falla, vuelve a la anterior sola.
