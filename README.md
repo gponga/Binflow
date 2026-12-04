@@ -2,13 +2,15 @@
 
 Panel para **Adobe Premiere Pro** que ordena un proyecto de edición: coloca los bins y los archivos en disco con la misma estructura, y antes de tocar nada te enseña qué va a pasar.
 
-> **Estado: sin probar en un Premiere real.** La versión 2.5.1 se ha verificado con pruebas automáticas y con carpetas de prueba, no dentro de Premiere. Úsala con cuidado y avisa de cualquier fallo.
+> **Estado: sin probar en un Premiere real.** La versión 2.6.0 se ha verificado con pruebas automáticas y con carpetas de prueba, no dentro de Premiere. Úsala con cuidado y avisa de cualquier fallo.
 >
 > **Usa siempre una COPIA del proyecto**, nunca el original.
 
 ## Qué hace
 
-- Analiza el proyecto abierto y propone una estructura (`Videos`, `Music & SFX`, `Images`, `VFX & Motion`, `Docs`…, según la plantilla elegida) con una carpeta `_Secuencias`.
+- Analiza el proyecto abierto y propone una estructura (`Videos`, `Music & SFX`, `Images`, `VFX & Motion`, `Docs`, `LUT`…, según la plantilla elegida) con una carpeta `_Secuencias`.
+- La carpeta del trabajo queda con solo `_Final` y `Proyecto`; dentro de `Proyecto/` van el `.prproj`, `LOG/` y `_Assets/` (ver [cómo queda](docs/como-funciona.md#cómo-queda-la-carpeta-del-trabajo-v260)).
+- Los proxies viajan con su original; los LUT van a `LUT` (salvo los que el proyecto ya usa); lo que Premiere crea junto al proyecto (Auto-Save, Previews, `.pek`…) no se toca.
 - Mueve los archivos en disco y reordena los bins de Premiere para que coincidan; los medios que estén fuera de la carpeta del proyecto se copian dentro.
 - Los archivos que el proyecto no usa se conservan: se quedan junto a su versión usada o van a `_No usados`.
 - Cada organización se puede **deshacer**; si se interrumpe, se puede recuperar.

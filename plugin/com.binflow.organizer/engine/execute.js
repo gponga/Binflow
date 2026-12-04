@@ -1,7 +1,7 @@
 /**
  * BinFlow engine — ejecución y deshacer por sesiones.
  *
- * Cada organización es una «sesión» en <proyecto>/LOG/<nombre.prproj>/sessions/<id>/:
+ * Cada organización es una «sesión» en <carpeta del .prproj>/LOG/<nombre.prproj>/sessions/<id>/ (v2.6.0: Proyecto/LOG/…):
  *   session.json   proyecto al que pertenece y estado (running, done, partial-undo, undone)
  *   journal.jsonl  write-ahead: antes de tocar un archivo se apunta su «intent» (origen, destino
  *                  y re-enlaces) con fsync; al terminar, la entrada de confirmación (move/copy/...).
@@ -165,6 +165,7 @@ async function execute(plan, progress, session, signal) {
     var pending = {};
     ops.forEach(function (op) { if (op.type === 'move') pending[fsu.key(op.source)] = (pending[fsu.key(op.source)] || 0) + 1; });
     var avoid = function (p) { return !!pending[fsu.key(p)]; };
+    var proxyDone = {};  // pairId → { op, source, dest, type, relinks } del proxy ya movido/copiado
 
     for (var i = 0; i < ops.length; i++) {
         var op = ops[i];
@@ -175,6 +176,11 @@ async function execute(plan, progress, session, signal) {
         }
         progress(i + 1, ops.length, (op.type === 'copy' ? 'Copiando ' : 'Organizando ') + path.basename(op.source));
         var intentWritten = false;
+        // Proxy y original van juntos: si el proxy no se pudo mover, el original se queda donde está.
+        if (op.pairId && op.reason !== 'proxy' && !proxyDone[op.pairId]) {
+            result.errors.push({ source: op.source, dest: op.dest, message: 'No se movió porque no se pudo mover su proxy (se quedan juntos donde estaban).', skipped: true });
+            continue;
+        }
         try {
             var finalDest = op.dest, kind = null, choice = null;
             if (op.type === 'move' || op.type === 'copy') {
@@ -203,11 +209,13 @@ async function execute(plan, progress, session, signal) {
             var relinks = op.type === 'keep' || op.noRelink ? [] : (op.nodeIds || []).map(function (nodeId) {
                 return { nodeId: nodeId, from: op.relinkFrom === undefined ? op.source : op.relinkFrom, to: finalDest };
             });
+            // Proxy: Premiere guarda aparte la ruta del proxy; se vuelve a adjuntar a los mismos ítems.
+            if (op.reason === 'proxy') relinks = (op.proxyNodeIds || []).map(function (nodeId) { return { nodeId: nodeId, from: op.source, to: finalDest, proxy: true }; });
 
             // 1) Write-ahead: sin intent en disco no se toca nada.
             if (kind && (kind === 'move' || kind === 'copy' || relinks.length)) {
                 try {
-                    append(session.dir, { type: 'intent', op: i, kind: kind, source: op.source, dest: finalDest, relinks: relinks.map(function (r) { return { nodeId: r.nodeId, from: r.from }; }) });
+                    append(session.dir, { type: 'intent', op: i, kind: kind, source: op.source, dest: finalDest, relinks: relinks.map(function (r) { return r.proxy ? { nodeId: r.nodeId, from: r.from, proxy: true } : { nodeId: r.nodeId, from: r.from }; }) });
                 } catch (je) { throw journalError(je); }
                 intentWritten = true;
             }
@@ -230,7 +238,7 @@ async function execute(plan, progress, session, signal) {
             //    (si no, el medio quedaría desconectado) y se detiene el resto.
             try {
                 if (entry) { entry.op = i; append(session.dir, entry); }
-                relinks.forEach(function (r) { append(session.dir, { type: 'relink', nodeId: r.nodeId, from: r.from, to: r.to, op: i }); });
+                relinks.forEach(function (r) { append(session.dir, r.proxy ? { type: 'relink', nodeId: r.nodeId, from: r.from, to: r.to, op: i, proxy: true } : { type: 'relink', nodeId: r.nodeId, from: r.from, to: r.to, op: i }); });
             } catch (ce) {
                 var jerr = journalError(ce);
                 result.aborted = jerr.message;
@@ -239,7 +247,22 @@ async function execute(plan, progress, session, signal) {
             relinks.forEach(function (r) { result.relinks.push(r); });
             if (op.type === 'move' && pending[fsu.key(op.source)]) pending[fsu.key(op.source)]--;
             result.done.push({ type: entry ? entry.type : op.type, reason: op.reason, source: op.source, dest: finalDest, size: op.size, manual: !!op.manual });
+            if (op.reason === 'proxy' && op.pairId) proxyDone[op.pairId] = { op: i, source: op.source, dest: finalDest, kind: kind, entry: entry, relinkCount: relinks.length, doneIndex: result.done.length - 1 };
         } catch (e) {
+            // El proxy ya se había movido pero el original falló: se devuelve el proxy para no separarlos.
+            if (op.pairId && op.reason !== 'proxy' && proxyDone[op.pairId]) {
+                var pd = proxyDone[op.pairId];
+                try {
+                    if (pd.kind === 'move') await fsu.moveFile(pd.dest, pd.source);
+                    else if (pd.kind === 'copy' && pd.entry && pd.entry.sha256 && (await fsu.fingerprint(pd.dest)).sha256 === pd.entry.sha256) await fsu.unlink(pd.dest);
+                    append(session.dir, { type: 'reverted', op: pd.op });
+                    result.relinks = result.relinks.filter(function (r) { return !(r.proxy && fsu.key(r.to) === fsu.key(pd.dest)); });
+                    result.done.splice(pd.doneIndex, 1);
+                    delete proxyDone[op.pairId];
+                } catch (revertError) {
+                    result.errors.push({ source: pd.source, dest: pd.dest, message: 'El original no se pudo mover y el proxy no pudo volver a su sitio: ' + (revertError.message || revertError) });
+                }
+            }
             if (op.type === 'move' && pending[fsu.key(op.source)]) pending[fsu.key(op.source)]--;
             if (e.code === 'EJOURNAL') result.aborted = e.message;
             if (e.code === 'ECANCELED') { result.cancelled = true; result.aborted = 'Cancelado por el usuario.'; e.skipped = true; }
@@ -310,7 +333,10 @@ async function validateSession(sessionDir, logDir, meta, projectPath) {
     var folder = path.resolve(meta.projectFolder);
     if (fsu.key(folder) !== fsu.key(own) && fsu.key(folder) !== fsu.key(path.dirname(own))) bad('carpeta de proyecto inesperada');
     if (require('./plan').isUnsafeRoot(folder)) bad('carpeta de proyecto no permitida');
-    if (fsu.key(path.dirname(path.resolve(meta.assetsDir))) !== fsu.key(folder)) bad('carpeta de assets inesperada');
+    // Estructura antigua: assets hija directa de la carpeta. Nueva (v2.6.0): hija de <carpeta>/Proyecto (o de la propia
+    // carpeta «Proyecto» donde está el .prproj).
+    var assetsParent = fsu.key(path.dirname(path.resolve(meta.assetsDir)));
+    if (assetsParent !== fsu.key(folder) && assetsParent !== fsu.key(path.join(folder, require('./plan').PROJECT_DIR))) bad('carpeta de assets inesperada');
     var realLog = await fsu.realDir(logDir), realSession = await fsu.realDir(sessionDir);
     if (!fsu.isWithin(realSession, realLog)) bad('la sesión está fuera del LOG');
     await fsu.assertInside(meta.assetsDir, folder, 'La carpeta de assets');
@@ -350,10 +376,13 @@ async function undo(logDir, projectPath) {
 
     var restored = 0, failed = [], dirs = [], kept = [], cleaned = [];
     var opStatus = {}; // op → true (de vuelta) | false (falló) | 'kept' | 'none' (nunca llegó a hacerse)
-    var diskEntries = journal.filter(function (e) { return e.type === 'move' || e.type === 'copy'; });
+    // Operaciones que la propia ejecución ya devolvió a su sitio (proxy devuelto porque su original falló): no hay nada que deshacer.
+    var revertedOps = {};
+    journal.forEach(function (e) { if (e.type === 'reverted') revertedOps[e.op] = true; });
+    var diskEntries = journal.filter(function (e) { return (e.type === 'move' || e.type === 'copy') && !revertedOps[e.op]; });
 
     // Operaciones cortadas a mitad (cuelgue): se reconcilian con lo que hay en disco.
-    var intents = pendingIntents(journal);
+    var intents = pendingIntents(journal).filter(function (x) { return !revertedOps[x.op]; });
     for (var k = 0; k < intents.length; k++) {
         var it = intents[k];
         if (undoneSet[it.op]) { opStatus[it.op] = true; continue; }
@@ -412,12 +441,13 @@ async function undo(logDir, projectPath) {
     var relinkEntries = journal.filter(function (r) { return r.type === 'relink' && r.from; });
     relinkEntries.forEach(function (r) { withRelinkEntries[r.op] = true; });
     journal.forEach(function (e) {
-        if (e.type === 'intent' && !withRelinkEntries[e.op]) (e.relinks || []).forEach(function (r) { if (r.from) relinkEntries.push({ nodeId: r.nodeId, from: r.from, to: e.dest, op: e.op }); });
+        if (e.type === 'intent' && !withRelinkEntries[e.op]) (e.relinks || []).forEach(function (r) { if (r.from) relinkEntries.push(r.proxy ? { nodeId: r.nodeId, from: r.from, to: e.dest, op: e.op, proxy: true } : { nodeId: r.nodeId, from: r.from, to: e.dest, op: e.op }); });
     });
     relinkEntries.forEach(function (r) {
+        if (revertedOps[r.op]) return;
         if (opStatus[r.op] === false) { skipped++; return; }
         if (opStatus[r.op] === 'kept' || opStatus[r.op] === 'none') return;
-        relinks.push({ nodeId: r.nodeId, path: r.from, current: r.to });
+        relinks.push(r.proxy ? { nodeId: r.nodeId, path: r.from, current: r.to, proxy: true } : { nodeId: r.nodeId, path: r.from, current: r.to });
     });
     return { sessionDir: session.dir, relinks: relinks, restored: restored, failed: failed, kept: kept, cleaned: cleaned, relinksSkipped: skipped, createdAt: meta.createdAt, interrupted: meta.status === 'running' };
 }

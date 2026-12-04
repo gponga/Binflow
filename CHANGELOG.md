@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.0 — 2026-11-30
+- Tras «Actualizar plugin», botón «Recargar panel» para ver la versión nueva sin cerrar Premiere; si la actualización cambia el registro del panel, avisa de que hay que reiniciar Premiere.
+- Las máscaras (`.prm`, `.prmf`, `.mask`) ya no van a `_No usados`: se mueven a `Mascaras` (con confirmación y Deshacer).
+- (Incluye lo de 2.5.1: cabecera con el nombre y la versión en amarillo y línea separadora.)
+- Nueva estructura: la carpeta del trabajo queda con solo `_Final` y `Proyecto`. Dentro de `Proyecto/`: el `.prproj`, `LOG/` y `_Assets/<categorías>`. La carpeta de assets pasa de «01 Assets» a **`_Assets`** (el valor guardado antiguo se sustituye; un nombre propio se respeta).
+- Si el `.prproj` está dentro de `Proyecto/`, BinFlow trabaja desde la carpeta superior. Si está suelto, no se mueve (Premiere lo tiene abierto) y se avisa del «Guardar como».
+- Proyectos ya organizados con la estructura antigua (`01 Assets` en la raíz, o `Proyecto/01 Assets`): se respetan y no se migran solos. Deshacer y Recuperar funcionan con todas las estructuras.
+- Lo que Premiere crea junto al proyecto no se toca: carpetas «Adobe Premiere Pro …» (Auto-Save, Previews, Captured…), copias automáticas sueltas y archivos `.pek`, `.cfa`, `.ims`, `.bak`, `.prlock`, `.lock`.
+- Proxies: viajan con su vídeo original, a su misma carpeta, y se vuelven a adjuntar; nunca se mueven por separado. Deshacer devuelve los dos.
+- LUT: van a `LUT`, salvo los que el proyecto guardado menciona (Lumetri guarda la ruta dentro del `.prproj`), que se quedan donde están.
+- Nuevas pruebas: estructura nueva y antiguas, archivos de Premiere, proxies, LUT y máscaras (216 en total).
+
 ## 2.5.1 — 2026-11-30
 - Cabecera del panel: el nombre y la versión de BinFlow salen en amarillo, con una línea separadora debajo.
 

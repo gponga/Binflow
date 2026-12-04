@@ -13,6 +13,11 @@ var REASONS = {
     'fuente': 'Fuente de un archivo usado (se queda a su lado)',
     'grupo': 'Se queda en su carpeta (BIN conservado)',
     'ya en assets': 'Ya estaba en assets (no se mueve)',
+    'lut': 'LUT: va a la carpeta LUT',
+    'mascara': 'Máscara: va a su carpeta (no es «sin uso»)',
+    'LUT en uso': 'LUT que el proyecto guardado menciona (no se mueve: Lumetri guarda su ruta)',
+    'LUT sin comprobar': 'LUT que no se mueve porque no se pudo comprobar si el proyecto lo usa',
+    'proxy': 'Proxy: viaja con su original y queda en su misma carpeta',
     'otra versión': 'Lo usa otra versión del proyecto (no se mueve)',
     'usado por el proyecto': 'Lo usa este proyecto aunque no sea un ítem del panel: proxies enlazados o archivos que el proyecto guardado referencia (no se mueve)',
     'carpeta de Premiere': 'Carpeta de Premiere (preferencias, layouts…): se queda donde está'
@@ -76,7 +81,7 @@ function writeUnusedPDF(plan, result, file) {
             'los que tienen una versión usada (por ejemplo logo.psd junto a logo.png) se quedan a su lado; los que pertenecen a una carpeta conservada se quedan en ella; ' +
             'el resto se guarda en «' + path.basename(plan.assetsDir) + '/_No usados» para que decidas si los conservas.', size: 9, gap: 6, color: [0.3, 0.3, 0.3] }
     ];
-    var order = ['no usado', 'fuente', 'grupo', 'otra versión', 'usado por el proyecto', 'carpeta de Premiere', 'ya en assets'];
+    var order = ['no usado', 'fuente', 'grupo', 'mascara', 'lut', 'LUT en uso', 'LUT sin comprobar', 'otra versión', 'usado por el proyecto', 'carpeta de Premiere', 'ya en assets'];
     order.forEach(function (reason) {
         var group = rows.filter(function (r) { return r.reason === reason; });
         if (!group.length) return;
@@ -86,7 +91,7 @@ function writeUnusedPDF(plan, result, file) {
             blocks.push({ text: r.category + ' · ' + size(r.size) + ' · modificado ' + date(r.mtime), size: 8, indent: 14, color: [0.35, 0.35, 0.35] });
             blocks.push({ text: 'Antes: ' + rel(r.source, base), size: 8, indent: 14 });
             if (r.error) blocks.push({ text: 'NO SE MOVIÓ: ' + r.error, size: 8, indent: 14, color: [0.75, 0.1, 0.1] });
-            else if (['ya en assets', 'otra versión', 'usado por el proyecto', 'carpeta de Premiere'].indexOf(r.reason) === -1) blocks.push({ text: (executed ? 'Ahora: ' : 'Destino previsto: ') + rel(r.dest, base), size: 8, indent: 14 });
+            else if (['ya en assets', 'otra versión', 'usado por el proyecto', 'carpeta de Premiere', 'LUT en uso', 'LUT sin comprobar'].indexOf(r.reason) === -1) blocks.push({ text: (executed ? 'Ahora: ' : 'Destino previsto: ') + rel(r.dest, base), size: 8, indent: 14 });
         });
     });
     if (!rows.length) blocks.push({ text: 'No hay archivos sin uso. Todo lo que hay en la carpeta lo usa el proyecto.', size: 10, gap: 10 });

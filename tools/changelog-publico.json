@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.6.0",
+    "date": "2026-11-30",
+    "features": [
+      "Nueva estructura de carpetas: la carpeta del trabajo queda con solo «_Final» y «Proyecto». Dentro de «Proyecto» van tu proyecto de Premiere, el LOG y la carpeta «_Assets» con todo organizado.",
+      "Los proxies viajan con su vídeo original y quedan siempre en su misma carpeta.",
+      "Los LUT (.cube, .look…) van a la carpeta «LUT». Los que tu proyecto guardado ya usa se quedan donde están.",
+      "Después de «Actualizar plugin», un botón «Recargar panel» te enseña la versión nueva sin cerrar Premiere. Si el cambio necesita reiniciar Premiere, te lo dice."
+    ],
+    "improvements": [
+      "Lo que Premiere crea junto al proyecto (copias automáticas, previsualizaciones, capturas, .pek, .cfa, .ims…) se queda siempre donde está.",
+      "Los proyectos ya organizados con «01 Assets» se respetan tal cual y Deshacer funciona con las dos estructuras.",
+      "La carpeta de assets se llama ahora «_Assets» por defecto.",
+      "Las máscaras (.prm, .prmf, .mask) van a la carpeta «Mascaras» en vez de a «_No usados»."
+    ]
+  },
+  {
     "version": "2.5.1",
     "date": "2026-11-30",
     "features": [],

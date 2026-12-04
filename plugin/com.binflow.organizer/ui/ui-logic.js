@@ -95,9 +95,28 @@
             sub: 'BinFlow ' + latest + ' (tú tienes la ' + current + ').',
             versions: versions,
             empty: !versions.length,
-            note: 'Se guarda una copia de la versión actual y tus proyectos no se tocan. Al terminar tendrás que cerrar Premiere del todo y abrirlo otra vez.',
+            note: 'Se guarda una copia de la versión actual y tus proyectos no se tocan. Al terminar podrás recargar el panel; si hace falta, te pedirá reiniciar Premiere.',
             pill: 'Hay una versión nueva: ' + latest
         };
+    }
+
+    /**
+     * Pantalla «instalado». restartRequired = el manifest cambió (Premiere no lo relee al recargar) o la recarga no cogió la versión nueva.
+     * Con recarga posible solo se ofrece «Recargar panel»; no se promete que cambie: si no cambia, hay que reiniciar Premiere.
+     */
+    function installedInfo(result) {
+        var v = (result && result.version) || '';
+        if (result && result.restartRequired) {
+            return { title: 'BinFlow ' + v + ' instalado', sub: 'Reinicia Premiere para terminar.', note: 'Esta versión cambia cosas que Premiere solo lee al abrirse. Cierra Premiere del todo (⌘ Q) y ábrelo otra vez. Tu versión anterior queda guardada por si hiciera falta volver atrás.', canReload: false };
+        }
+        return { title: 'BinFlow ' + v + ' instalado', sub: 'Pulsa «Recargar panel» para ver la versión nueva sin cerrar Premiere.', note: 'Si al recargar el panel sigue mostrando la versión anterior, cierra Premiere del todo (⌘ Q) y ábrelo otra vez. Tu versión anterior queda guardada por si hiciera falta volver atrás.', canReload: true };
+    }
+
+    /** Tras recargar: si lo que se ha cargado no es la versión instalada, la recarga no ha bastado. null = todo bien. */
+    function reloadOutcome(pendingVersion, loadedVersion) {
+        if (!pendingVersion) return null;
+        if (String(pendingVersion) === String(loadedVersion)) return null;
+        return { version: pendingVersion, restartRequired: true };
     }
 
     // Solo hay mensaje cuando falla una instalación que el usuario ha pedido: al día / sin red / error al comprobar no dicen nada.
@@ -235,7 +254,7 @@
             before.push(rel);
         }
         var beforeShown = before.slice(0, 7);
-        var counts = {}, order = [], assetsName = baseName(plan.assetsDir) || '01 Assets';
+        var counts = {}, order = [], assetsName = relTo(plan.assetsDir, plan.projectFolder) || baseName(plan.assetsDir) || '_Assets';
         ops.forEach(function (op) {
             var rel2 = relTo(op.dest, plan.assetsDir);
             var seg = rel2.indexOf('/') === -1 ? '.' : rel2.split('/')[0];
@@ -393,7 +412,7 @@
         touchesDisk: touchesDisk, touchesBins: touchesBins, MODES: MODES,
         classifyPlan: classifyPlan, noticeItems: noticeItems, problemInfo: problemInfo,
         changedProjectInfo: changedProjectInfo, errorInfo: errorInfo,
-        treeData: treeData, resultInfo: resultInfo, externalList: externalList, graphicsList: graphicsList, updateInfo: updateInfo, updateMessage: updateMessage,
+        treeData: treeData, resultInfo: resultInfo, externalList: externalList, graphicsList: graphicsList, updateInfo: updateInfo, updateMessage: updateMessage, installedInfo: installedInfo, reloadOutcome: reloadOutcome,
         doneInfo: doneInfo, stoppedInfo: stoppedInfo, undoInfo: undoInfo, undoButton: undoButton
     };
 }));

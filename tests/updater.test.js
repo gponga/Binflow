@@ -424,6 +424,23 @@ async function info() { var r = await updater.checkForUpdate('2.5.0', { url: url
         return '/gponga/Binflow/releases/download/v1/http.zip';
     }, /no permitida|no válida|Dirección/);
 
+    await test('v2.6.0 recarga: restartRequired solo si el manifest cambia aparte de los números de versión', async function () {
+        serve('/good.zip', fs.readFileSync(GOOD_ZIP));
+        var dir = installed('restart-no');
+        var r = await updater.installUpdate(await info(), { installDir: dir, allowUrl: allowLocal });
+        assert.strictEqual(r.restartRequired, false, 'solo cambia la versión: se puede recargar el panel');
+        var a = path.join(base, 'mk-a'), b = path.join(base, 'mk-b');
+        rm(a); rm(b); copy(SRC, path.join(a)); copy(SRC, path.join(b));
+        assert.strictEqual(updater.manifestChanged(a, b), false);
+        setVersion(b, '2.9.9');
+        assert.strictEqual(updater.manifestChanged(a, b), false, 'versión de bundle y de extensión distintas: sigue sin ser un cambio de registro');
+        var mf = path.join(b, 'CSXS', 'manifest.xml');
+        fs.writeFileSync(mf, fs.readFileSync(mf, 'utf8').replace('[13.0,99.9]', '[14.0,99.9]'));
+        assert.strictEqual(updater.manifestChanged(a, b), true, 'rango de Premiere distinto: hay que reiniciar');
+        fs.writeFileSync(mf, fs.readFileSync(mf, 'utf8').replace('[14.0,99.9]', '[13.0,99.9]').replace('<Width>300</Width>', '<Width>400</Width>'));
+        assert.strictEqual(updater.manifestChanged(a, b), true, 'tamaño del panel distinto: hay que reiniciar');
+    });
+
     server.close();
     console.log('\n' + passed + '/' + n + ' pruebas correctas' + (process.exitCode ? ' — HAY FALLOS' : ''));
     process.exit(process.exitCode || 0);

@@ -10,9 +10,8 @@ var execute = require('./execute');
 var report = require('./report');
 
 /** Carpeta de LOG de un .prproj (misma regla que buildPlan). */
-function logDirFor(projectPath) {
-    var stem = path.basename(String(projectPath)).replace(/\.prproj$/i, '');
-    return path.join(path.dirname(path.resolve(projectPath)), 'LOG', plan.safeSegment(stem));
+function logDirFor(projectPath, opts) {
+    return plan.logDirFor(projectPath, opts);
 }
 
 module.exports = {

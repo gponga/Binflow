@@ -275,5 +275,17 @@ async function test(name, fn) {
         assert.deepStrictEqual(snap2.proxyPaths, [path.join(proj2, 'Proxies', 'a_proxy.mp4')]);
     });
 
+    await test('v2.6.0 recarga del panel: ext.jsx se puede volver a evaluar (como hace «Recargar panel») y el objeto sigue funcionando', async function () {
+        var app = { project: null };
+        var first = loadJSX(app), second = loadJSX(app);
+        assert.notStrictEqual(first, second, 'se crea un objeto nuevo en cada evaluación');
+        assert.strictEqual(typeof second.getProfiles, 'function');
+        assert.deepStrictEqual(Object.keys(second.getProfiles()).sort(), Object.keys(first.getProfiles()).sort());
+        assert.ok(JSON.parse(second.getProfilesJSON())['Estándar'].LUT.indexOf('cube') !== -1);
+        var main = fs.readFileSync(path.join(__dirname, '../plugin/com.binflow.organizer/main.js'), 'utf8');
+        assert.ok(/\$\.evalFile\(/.test(main) && /location\.reload\(\)/.test(main) && /host', 'ext\.jsx'/.test(main), 'el panel reevalúa ext.jsx antes de recargar');
+        assert.ok(/nodeRequire\.cache/.test(main), 'y olvida los módulos de Node del panel');
+    });
+
     console.log('\n' + passed + ' pruebas correctas' + (process.exitCode ? ' — HAY FALLOS' : ''));
 })();

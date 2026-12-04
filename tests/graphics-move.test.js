@@ -19,7 +19,7 @@ var passed = 0, n = 0;
 
 function write(file, content) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content === undefined ? 'x' + file : content); }
 function dir(name) { var d = path.join(base, name); fs.mkdirSync(d, { recursive: true }); return d; }
-function snap(proj, items) { return { projectPath: path.join(proj, 'E.prproj'), projectFolder: proj, assetsFolderName: '01 Assets', categories: CATS, items: items }; }
+function snap(proj, items) { return { projectPath: path.join(proj, 'E.prproj'), projectFolder: proj, assetsFolderName: '_Assets', categories: CATS, items: items }; }
 function media(id, file) { return { nodeId: id, name: path.basename(file), kind: 'media', mediaPath: file, binPath: [] }; }
 async function test(name, fn) {
     n++;
@@ -36,7 +36,7 @@ async function test(name, fn) {
         assert.strictEqual(plan.moveManual, true);
         var op = plan.ops.filter(function (o) { return /Titulo/.test(o.source); })[0];
         assert.strictEqual(op.type, 'move');
-        assert.strictEqual(path.relative(P, op.dest), path.join('01 Assets', 'Graphics', 'Titulo.aegraphic'));
+        assert.strictEqual(path.relative(P, op.dest), path.join('Proyecto', '_Assets', 'Graphics', 'Titulo.aegraphic'));
         assert.deepStrictEqual(plan.manual.map(function (m) { return [m.name, m.type, m.offline, m.moved]; }), [['Titulo.aegraphic', 'move', true, true]]);
         assert.strictEqual(plan.manual[0].path, path.join(P, 'Rot', 'Titulo.aegraphic'));
         assert.strictEqual(plan.manual[0].dest, op.dest);
@@ -107,7 +107,7 @@ async function test(name, fn) {
         assert.deepStrictEqual(u.failed, []);
         engine.completeUndo(u.sessionDir, { ok: true });
         assert.strictEqual(fs.readFileSync(path.join(P, 'Rot', 'Titulo.aegraphic'), 'utf8'), 'g');
-        assert.ok(!fs.existsSync(path.join(P, '01 Assets', 'Graphics')), 'carpeta creada eliminada');
+        assert.ok(!fs.existsSync(path.join(P, 'Proyecto', '_Assets', 'Graphics')), 'carpeta creada eliminada');
         assert.deepStrictEqual(u.relinks.map(function (x) { return x.nodeId; }), ['v1'], 'solo el vídeo pide re-enlace al deshacer');
     });
 

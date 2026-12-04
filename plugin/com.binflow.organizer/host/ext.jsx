@@ -112,28 +112,29 @@ var gpOrganizer = {
                 'VFX & Motion': ['mogrt', 'aegraphic', 'aep', 'aet', 'prgraphic', 'c4d'],
                 'Mascaras': ['prm', 'prmf', 'mask'],
                 'Docs': ['pdf'],
+                'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'],
                 'Z_Others': ['doc', 'docx', 'txt', 'rtf', 'pages', 'xls', 'xlsx', 'csv', 'pptx', 'zip', 'rar', '7z', 'srt', 'xml']
             },
             'Documental': {
                 '_Secuencias': [], 'Entrevistas': ['mp4', 'mov', 'mxf'], 'Audio': ['wav', 'mp3', 'aac', 'aiff', 'm4a', 'flac'],
-                'Images': ['jpg', 'jpeg', 'png', 'tiff', 'psd'], 'Docs': ['pdf', 'doc', 'docx', 'txt'], 'Z_Others': []
+                'Images': ['jpg', 'jpeg', 'png', 'tiff', 'psd'], 'Docs': ['pdf', 'doc', 'docx', 'txt'], 'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'], 'Z_Others': []
             },
             'YouTube/Reel': {
                 '_Secuencias': [], 'Footage': ['mp4', 'mov', 'mxf', 'mkv', 'avi'], 'Music & SFX': ['wav', 'mp3', 'aac', 'aiff', 'm4a'],
-                'Graphics': ['mogrt', 'aegraphic', 'png', 'jpg', 'psd', 'svg'], 'Docs': ['pdf', 'txt'], 'Z_Others': []
+                'Graphics': ['mogrt', 'aegraphic', 'png', 'jpg', 'psd', 'svg'], 'Docs': ['pdf', 'txt'], 'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'], 'Z_Others': []
             },
             'Publicidad': {
                 '_Secuencias': [], 'Footage': ['mp4', 'mov', 'mxf', 'avi', 'mkv', 'r3d', 'braw'], 'Audio': ['wav', 'mp3', 'aac', 'aiff', 'm4a'],
                 'Graphics': ['mogrt', 'aegraphic', 'png', 'jpg', 'psd', 'ai', 'svg'], 'VFX': ['aep', 'aet', 'c4d', 'prgraphic'],
-                'Docs': ['pdf', 'doc', 'docx'], 'Z_Others': []
+                'Docs': ['pdf', 'doc', 'docx'], 'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'], 'Z_Others': []
             },
             'Ficción': {
                 '_Secuencias': [], 'Camera': ['mp4', 'mov', 'mxf', 'mkv', 'avi', 'r3d', 'braw'], 'Audio': ['wav', 'mp3', 'aac', 'aiff'],
                 'VFX': ['aep', 'aet', 'c4d', 'mogrt', 'aegraphic'], 'Images': ['jpg', 'jpeg', 'png', 'tiff', 'psd'],
-                'Docs': ['pdf', 'doc', 'docx'], 'Z_Others': []
+                'Docs': ['pdf', 'doc', 'docx'], 'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'], 'Z_Others': []
             },
             'Personalizado': {
-                '_Secuencias': [], 'Videos': ['mp4', 'mov'], 'Audio': ['wav', 'mp3'], 'Images': ['jpg', 'jpeg', 'png'], 'Docs': ['pdf'], 'Z_Others': []
+                '_Secuencias': [], 'Videos': ['mp4', 'mov'], 'Audio': ['wav', 'mp3'], 'Images': ['jpg', 'jpeg', 'png'], 'Docs': ['pdf'], 'LUT': ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'], 'Z_Others': []
             }
         };
     },
@@ -195,7 +196,7 @@ var gpOrganizer = {
             var content = this.readTextFile(file.fsName);
             if (content === null) return this.fail('No se pudo leer la plantilla.');
             var profile = JSON.parse(content);
-            var clean = { name: String(profile.name || 'Importada').slice(0, 80), assetsFolderName: String(profile.assetsFolderName || '01 Assets').slice(0, 120), categories: {} };
+            var clean = { name: String(profile.name || 'Importada').slice(0, 80), assetsFolderName: String(!profile.assetsFolderName || profile.assetsFolderName === '01 Assets' ? '_Assets' : profile.assetsFolderName).slice(0, 120), categories: {} };
             for (var category in (profile.categories || {})) {
                 if (!profile.categories.hasOwnProperty(category) || !(profile.categories[category] instanceof Array)) continue;
                 var exts = [];
@@ -328,14 +329,15 @@ var gpOrganizer = {
                     var mediaPath = '';
                     try { mediaPath = item.getMediaPath ? self.normalizePath(item.getMediaPath()) : ''; } catch (e) {}
                     var kind = self.isSequenceItem(item) ? 'sequence' : (mediaPath ? 'media' : 'synthetic');
-                    items.push({ nodeId: item.nodeId, name: item.name, kind: kind, mediaPath: kind === 'media' ? mediaPath : '', binPath: path });
-                    // N16: los proxies enlazados también son archivos que el proyecto usa.
+                    // N16: los proxies enlazados también son archivos que el proyecto usa. v2.6.0: viajan con su original.
+                    var proxyPath = '';
                     try {
-                        if (item.hasProxy && item.hasProxy() && item.getProxyPath) {
-                            var proxyPath = self.normalizePath(item.getProxyPath());
+                        if (kind === 'media' && item.hasProxy && item.hasProxy() && item.getProxyPath) {
+                            proxyPath = self.normalizePath(item.getProxyPath()) || '';
                             if (proxyPath) proxyPaths.push(proxyPath);
                         }
                     } catch (proxyError) {}
+                    items.push({ nodeId: item.nodeId, name: item.name, kind: kind, mediaPath: kind === 'media' ? mediaPath : '', binPath: path, proxyPath: proxyPath });
                 }
             }(info.project.rootItem, []));
             return this.ok({
@@ -343,7 +345,7 @@ var gpOrganizer = {
                 projectFolder: info.projectFolder,
                 projectName: info.project.name,
                 profile: profileName || 'Estándar',
-                assetsFolderName: config.assetsFolderName || '01 Assets',
+                assetsFolderName: config.assetsFolderName || '_Assets',
                 categories: this.getProfileCategories(profileName, configJSON),
                 items: items,
                 proxyPaths: proxyPaths
@@ -370,9 +372,22 @@ var gpOrganizer = {
 
             // 1) Re-enlazar medios movidos o copiados.
             var relinks = payload.relinks || [];
+            // Primero los medios y después los proxies (se adjuntan al ítem ya re-enlazado).
+            relinks = this.proxiesLast(relinks);
             for (i = 0; i < relinks.length; i++) {
                 var r = relinks[i], item = index[r.nodeId];
                 if (!item) { stats.relinkFailed.push({ name: r.nodeId, message: 'El ítem ya no existe en el proyecto.' }); continue; }
+                if (r.proxy) {
+                    try {
+                        if (!item.attachProxy) throw new Error('Esta versión de Premiere no permite adjuntar proxies por script.');
+                        var curProxy = item.hasProxy && item.hasProxy() ? this.normalizePath(item.getProxyPath()) : '';
+                        if (!(curProxy && this.sameFile(curProxy, r.to))) {
+                            if (!item.attachProxy(r.to, 0)) throw new Error('Premiere no aceptó el proxy.');
+                        }
+                        stats.relinked++;
+                    } catch (proxyError) { stats.relinkFailed.push({ name: item.name + ' (proxy)', path: r.to, message: proxyError.message || String(proxyError) }); }
+                    continue;
+                }
                 try {
                     var current = this.normalizePath(item.getMediaPath());
                     if (this.sameFile(current, r.to)) { stats.relinked++; continue; }
@@ -485,8 +500,22 @@ var gpOrganizer = {
             var index = this.indexByNodeId(root);
             var relinked = 0, binsRestored = 0, failed = [], i;
             var relinks = payload.relinks || [];
+            relinks = this.proxiesLast(relinks);
             var usedItems = {};
             for (i = 0; i < relinks.length; i++) {
+                if (relinks[i].proxy) {
+                    var pitem = index[relinks[i].nodeId];
+                    try {
+                        if (!pitem) throw new Error('No se encontró el ítem en el proyecto.');
+                        if (!pitem.attachProxy) throw new Error('Esta versión de Premiere no permite adjuntar proxies por script.');
+                        var pcur = pitem.hasProxy && pitem.hasProxy() ? this.normalizePath(pitem.getProxyPath()) : '';
+                        if (!(pcur && this.sameFile(pcur, relinks[i].path))) {
+                            if (!pitem.attachProxy(relinks[i].path, 0)) throw new Error('Premiere no aceptó el proxy.');
+                        }
+                        relinked++;
+                    } catch (pe) { failed.push({ name: (pitem ? pitem.name : relinks[i].nodeId) + ' (proxy)', message: pe.message || String(pe) }); }
+                    continue;
+                }
                 var item = this.findItemForRelink(index, root, relinks[i], usedItems);
                 if (!item) { failed.push({ name: relinks[i].current || relinks[i].nodeId, message: 'No se encontró el ítem en el proyecto.' }); continue; }
                 try {
@@ -516,6 +545,13 @@ var gpOrganizer = {
             var nothing = (relinks.length || entries.length) && !relinked && !binsRestored;
             return this.ok({ status: failed.length || nothing ? 'WARNING' : 'SUCCESS', relinked: relinked, binsRestored: binsRestored, requested: relinks.length + entries.length, failed: failed });
         } catch (e) { return this.fail(e.message || e); }
+    },
+
+    /** Medios primero y proxies después (ExtendScript no tiene Array.filter). */
+    proxiesLast: function (list) {
+        var media = [], proxies = [];
+        for (var i = 0; i < list.length; i++) (list[i].proxy ? proxies : media).push(list[i]);
+        return media.concat(proxies);
     },
 
     inArray: function (arr, value) {

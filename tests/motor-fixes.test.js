@@ -21,7 +21,7 @@ var passed = 0, n = 0;
 function write(file, content) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content === undefined ? 'x' + file : content); }
 function dir(name) { var d = path.join(base, name); fs.mkdirSync(d, { recursive: true }); return d; }
 function snap(proj, prproj, items, extra) {
-    var s = { projectPath: path.join(proj, prproj), projectFolder: proj, assetsFolderName: '01 Assets', categories: CATS, items: items };
+    var s = { projectPath: path.join(proj, prproj), projectFolder: proj, assetsFolderName: '_Assets', categories: CATS, items: items };
     Object.keys(extra || {}).forEach(function (k) { s[k] = extra[k]; });
     return s;
 }
@@ -85,11 +85,11 @@ async function test(name, fn) {
         var result = await run(plan);
         assert.deepStrictEqual(result.errors, []);
         var files = listFiles(P).filter(function (f) { return f.indexOf('LOG') !== 0; });
-        for (i = 1; i <= 5; i++) assert.ok(files.indexOf('01 Assets/Images/' + frame(i)) !== -1, 'fotograma ' + i + ' en Images: ' + files);
+        for (i = 1; i <= 5; i++) assert.ok(files.indexOf('Proyecto/_Assets/Images/' + frame(i)) !== -1, 'fotograma ' + i + ' en Images: ' + files);
         assert.ok(files.every(function (f) { return f.indexOf('plate.') === -1 || f.indexOf('_No usados') === -1; }), 'ningún fotograma en _No usados');
-        assert.ok(files.indexOf('01 Assets/_No usados/Images/otra.0001.png') !== -1, 'otra secuencia distinta sigue siendo «sin uso»');
+        assert.ok(files.indexOf('Proyecto/_Assets/_No usados/Images/otra.0001.png') !== -1, 'otra secuencia distinta sigue siendo «sin uso»');
         assert.strictEqual(result.relinks.length, 1);
-        assert.strictEqual(result.relinks[0].to, path.join(P, '01 Assets/Images', frame(1)));
+        assert.strictEqual(result.relinks[0].to, path.join(P, 'Proyecto/_Assets/Images', frame(1)));
         // Deshacer devuelve toda la secuencia a su sitio.
         await engine.undo(plan.logDir, plan.projectPath);
         for (i = 1; i <= 5; i++) assert.ok(fs.existsSync(path.join(P, 'Plate', frame(i))), 'deshecho ' + i);
@@ -102,14 +102,14 @@ async function test(name, fn) {
         assert.strictEqual(plan.ops.filter(function (o) { return o.type === 'copy'; }).length, 4);
         var result = await run(plan);
         assert.deepStrictEqual(result.errors, []);
-        for (i = 1; i <= 4; i++) { assert.ok(fs.existsSync(path.join(P, '01 Assets/Images', frame(i)))); assert.ok(fs.existsSync(path.join(X, frame(i))), 'los originales no se tocan'); }
+        for (i = 1; i <= 4; i++) { assert.ok(fs.existsSync(path.join(P, 'Proyecto/_Assets/Images', frame(i)))); assert.ok(fs.existsSync(path.join(X, frame(i))), 'los originales no se tocan'); }
         assert.strictEqual(result.relinks.length, 1);
     });
 
     await test('N14 si el destino ya tiene un fotograma distinto: no se mueve y se avisa', async function () {
         var P = dir('n14c'); write(path.join(P, 'E.prproj'), 'P');
         for (var i = 1; i <= 3; i++) write(path.join(P, 'Plate', frame(i)));
-        write(path.join(P, '01 Assets', 'Images', frame(2)), 'OTRO CONTENIDO');
+        write(path.join(P, 'Proyecto', '_Assets', 'Images', frame(2)), 'OTRO CONTENIDO');
         var plan = await engine.buildPlan(snap(P, 'E.prproj', [media('n1', path.join(P, 'Plate', frame(1)))]));
         assert.ok(plan.warnings.some(function (w) { return /Secuencia/.test(w) && /No se mueve/.test(w); }), JSON.stringify(plan.warnings));
         assert.strictEqual(plan.ops.filter(function (o) { return /plate\./.test(o.source); }).length, 0);
@@ -123,7 +123,7 @@ async function test(name, fn) {
         var plan = await engine.buildPlan(snap(P, 'E.prproj', [media('n1', path.join(P, 'Raw', 'C0001.mp4'))]));
         assert.strictEqual(plan.sequences.length, 0);
         await run(plan);
-        assert.ok(fs.existsSync(path.join(P, '01 Assets/_No usados/Videos/C0002.mp4')));
+        assert.ok(fs.existsSync(path.join(P, 'Proyecto/_Assets/_No usados/Videos/C0002.mp4')));
     });
 
     // ------------------------------------------------------------ N16
@@ -163,7 +163,7 @@ async function test(name, fn) {
     // ------------------------------------------------------------ N18
     await test('N18 enlace simbólico en assets: no se crea ninguna carpeta fuera del proyecto', async function () {
         var P = dir('n18/Spot'); var outside = dir('n18/FUERA'); write(path.join(P, 'E.prproj'), 'P'); write(path.join(P, 'Brutos', 'a.mp4'));
-        fs.mkdirSync(path.join(P, '01 Assets'), { recursive: true }); fs.symlinkSync(outside, path.join(P, '01 Assets', 'Videos'));
+        fs.mkdirSync(path.join(P, 'Proyecto', '_Assets'), { recursive: true }); fs.symlinkSync(outside, path.join(P, 'Proyecto', '_Assets', 'Videos'));
         var plan = await engine.buildPlan(snap(P, 'E.prproj', [media('n1', path.join(P, 'Brutos', 'a.mp4'), ['Brutos'])]));
         var result = await engine.execute(plan);
         assert.ok(result.errors.length >= 1 && /enlace simb/.test(result.errors[0].message), JSON.stringify(result.errors));
@@ -174,7 +174,7 @@ async function test(name, fn) {
     // ------------------------------------------------------------ N19
     await test('N19 plan bloqueado: los BINs y el motivo salen igualmente (modo solo BINs)', async function () {
         var home = os.homedir();
-        var plan = await engine.buildPlan({ projectPath: path.join(home, 'x.prproj'), projectFolder: home, assetsFolderName: '01 Assets', categories: CATS,
+        var plan = await engine.buildPlan({ projectPath: path.join(home, 'x.prproj'), projectFolder: home, assetsFolderName: '_Assets', categories: CATS,
             items: [media('n1', '/x/a.mp4', ['Brutos'])] });
         assert.strictEqual(plan.blocked, true);
         assert.strictEqual(plan.blockCode, 'unsafe-root');
@@ -358,9 +358,9 @@ async function test(name, fn) {
         for (i = 1; i <= 3; i++) assert.ok(files.indexOf('B/' + frame(i)) !== -1 || files.indexOf('A/' + frame(i)) !== -1);
     });
 
-    await test('N27 el informe ya no promete «LUT»', function () {
-        var src = fs.readFileSync(path.join(__dirname, '../plugin/com.binflow.organizer/engine/report.js'), 'utf8') + fs.readFileSync(path.join(__dirname, '../plugin/com.binflow.organizer/engine/plan.js'), 'utf8');
-        assert.ok(!/LUT/.test(src));
+    await test('N27 (v2.6.0) el informe y el plan tratan los LUT de verdad: comprueban el .prproj antes de moverlos', function () {
+        var src = fs.readFileSync(path.join(__dirname, '../plugin/com.binflow.organizer/engine/plan.js'), 'utf8');
+        assert.ok(/lutUsed/.test(src) && /lutUnknown/.test(src), 'plan.js decide por el .prproj guardado');
     });
 
     await test('N28 detectCaseSensitive prueba varios nombres, entiende a.mov/A.mov y duda si no coinciden', function () {

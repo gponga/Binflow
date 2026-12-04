@@ -1,5 +1,5 @@
 /**
- * BinFlow - v2.5.0 (interfaz nueva, Fase 1)
+ * BinFlow - v2.6.0 (interfaz nueva, Fase 1)
  * Panel: Inicio → Analizando → Así quedará → Organizando → Hecho (+ Deshacer / Recuperar).
  * El disco lo gestiona ./engine (Node); Premiere, host/ext.jsx; los textos y el estado de
  * cada pantalla salen de ./ui/ui-logic.js (funciones puras con pruebas). Aquí NO hay lógica de negocio.
@@ -12,7 +12,7 @@
     var csInterface = new CSInterface();
     var nodeRequire = (window.cep_node && window.cep_node.require) || (typeof window.require === 'function' ? window.require : null);
     var engine = null;
-    var APP_VERSION = '2.5.1';
+    var APP_VERSION = '2.6.0';
     var updater = null;
 
     function getEngine() {
@@ -103,7 +103,9 @@
         mode: lsGet(modeKey) || 'both',          // por defecto: analizar y organizar
         runMode: 'both',                         // modo de la ejecución en curso (puede ser «analysis»)
         profile: saved.profile || 'Estándar',
-        assetsFolderName: saved.assetsFolderName || '01 Assets',
+        // v2.6.0: el nombre por defecto pasa de «01 Assets» a «_Assets». El valor guardado de v2.5.0 (el antiguo por defecto) se sustituye;
+        // un nombre propio se respeta. Los proyectos ya organizados con «01 Assets» se detectan en disco y no se tocan.
+        assetsFolderName: (!saved.assetsFolderName || saved.assetsFolderName === '01 Assets') ? '_Assets' : saved.assetsFolderName,
         moveManual: saved.moveManual !== false,   // mover también gráficos de Adobe (.aegraphic, .mogrt…): activado por defecto
         categories: saved.categories ? toCatList(saved.categories) : null,
         plan: null, snapshotCategories: [], rootOverride: null, confirmed: false,
@@ -125,7 +127,7 @@
         });
         return out;
     }
-    function getConfig() { return { assetsFolderName: String(st.assetsFolderName || '').trim() || '01 Assets', categories: catsToObject(st.categories || []) }; }
+    function getConfig() { return { assetsFolderName: String(st.assetsFolderName || '').trim() || '_Assets', categories: catsToObject(st.categories || []) }; }
     function saveSettings() {
         lsSet(settingsKey, JSON.stringify({ profile: st.profile, assetsFolderName: getConfig().assetsFolderName, categories: getConfig().categories, moveManual: !!st.moveManual }));
         lsSet(modeKey, st.mode);
@@ -334,10 +336,11 @@
     };
 
     V.updated = function() {
-        return '<div class="screen">' + top() + '<div class="check">✓</div><div><h3>BinFlow ' + esc(st.updated.version) + ' instalado</h3>' +
-            '<p class="sub">Cierra Premiere del todo (⌘ Q) y ábrelo otra vez para usar la versión nueva.</p></div>' +
-            '<div class="card info"><p>Tu versión anterior queda guardada por si hiciera falta volver atrás.</p></div>' +
-            '<div class="spacer"></div><div class="btns">' + btn('Entendido', 'home') + '</div></div>';
+        var u = UI.installedInfo(st.updated);
+        return '<div class="screen">' + top() + '<div class="check">✓</div><div><h3>' + esc(u.title) + '</h3>' +
+            '<p class="sub">' + esc(u.sub) + '</p></div>' +
+            '<div class="card info"><p>' + esc(u.note) + '</p></div>' +
+            '<div class="spacer"></div><div class="btns">' + (u.canReload ? btn('Recargar panel', 'reload-panel') + btn('Más tarde', 'home', 'sec') : btn('Entendido', 'home')) + '</div></div>';
     };
 
     V.undoask = function() {
@@ -469,7 +472,7 @@
         if (mode !== 'analysis') {
             chain = chain.then(function() {
                 setProgress(88, 'Actualizando Premiere…');
-                var relinks = result ? result.relinks.map(function(r) { return { nodeId: r.nodeId, to: r.to }; }) : [];
+                var relinks = result ? result.relinks.map(function(r) { return r.proxy ? { nodeId: r.nodeId, to: r.to, proxy: true } : { nodeId: r.nodeId, to: r.to }; }) : [];
                 return evalJSX('gpOrganizer.applyOrganization(' + jsxArg({
                     projectPath: plan.projectPath,
                     relinks: relinks,
@@ -575,6 +578,7 @@
         'settings': function() { setToast(''); go('settings'); },
         'update-view': function() { if (st.update) { setToast(''); go('update'); } },
         'update-install': function() { installUpdate(); },
+        'reload-panel': function() { reloadPanel(); },
         'noop': function() {},
         'set-mode': function(el) { syncSettingsFromDom(); st.mode = el.getAttribute('data-mode'); saveSettings(); render(); },
         'settings-save': function() { syncSettingsFromDom(); saveSettings(); go('home'); refreshHome(); },
@@ -589,7 +593,7 @@
             evalJSX('gpOrganizer.importProfile()').then(function(data) {
                 if (data.status !== 'SUCCESS') return;
                 var profile = data.profile || {};
-                st.profile = 'Personalizado'; st.assetsFolderName = profile.assetsFolderName || '01 Assets'; st.categories = toCatList(profile.categories || {});
+                st.profile = 'Personalizado'; st.assetsFolderName = (!profile.assetsFolderName || profile.assetsFolderName === '01 Assets') ? '_Assets' : profile.assetsFolderName; st.categories = toCatList(profile.categories || {});
                 saveSettings(); render(); setToast('Plantilla importada.');
             }, function(e) { setToast('No se pudo importar la plantilla: ' + e.message); });
         },
@@ -674,10 +678,45 @@
         try { up = getUpdater(); } catch (e) { setToast(UI.updateMessage('failed', e.message)); return; }
         st.updateBusy = true; setToast(''); render();
         up.installUpdate(st.update.latest, { installDir: extensionDir(), currentVersion: currentVersion(), onProgress: function(msg) { setToast(msg); } }).then(function(r) {
-            st.updateBusy = false; st.updated = { version: r.version }; st.update = null; go('updated');
+            st.updateBusy = false; st.updated = { version: r.version, restartRequired: !!r.restartRequired }; st.update = null; go('updated');
         }, function(e) {
             st.updateBusy = false; render(); setToast(UI.updateMessage('failed', e && e.message));
         });
+    }
+
+    // ================================================================ Recargar panel tras actualizar
+    var reloadKey = 'binflow.reload.v1';
+
+    /**
+     * Vuelve a cargar el panel con la versión instalada: olvida los módulos de Node de la carpeta del panel, vuelve a evaluar
+     * host/ext.jsx (el lado Premiere se carga una sola vez al abrir el panel) y recarga la página. Se apunta la versión esperada
+     * para comprobar al arrancar que la recarga cogió lo nuevo; si no, se pide reiniciar Premiere.
+     */
+    function reloadPanel() {
+        var expected = st.updated && st.updated.version;
+        if (!expected) return;
+        try { lsSet(reloadKey, JSON.stringify({ version: expected })); } catch (e) { /* sin almacenamiento: se recarga igual */ }
+        try {
+            var dir = extensionDir();
+            Object.keys(nodeRequire.cache || {}).forEach(function(k) { if (k.indexOf(dir) === 0) delete nodeRequire.cache[k]; });
+        } catch (e) { /* si no se puede, el control de arranque lo detecta */ }
+        var done = false;
+        function reload() { if (done) return; done = true; try { location.reload(); } catch (e) { setToast('No se pudo recargar. Cierra Premiere del todo y ábrelo otra vez.'); } }
+        try {
+            var jsx = nodeRequire('path').join(extensionDir(), 'host', 'ext.jsx');
+            csInterface.evalScript('$.evalFile(' + jsxArg(jsx) + ')', function() { reload(); });
+            setTimeout(reload, 2500);
+        } catch (e) { reload(); }
+    }
+
+    /** Al arrancar: si venimos de «Recargar panel» y la versión cargada no es la instalada, pide reiniciar Premiere. */
+    function checkReloadOutcome() {
+        var raw = lsGet(reloadKey), pending = null;
+        if (!raw) return;
+        try { pending = JSON.parse(raw).version; } catch (e) { pending = null; }
+        try { localStorage.removeItem(reloadKey); } catch (e) { /* ok */ }
+        var bad = UI.reloadOutcome(pending, APP_VERSION);
+        if (bad) { st.updated = bad; go('updated'); }
     }
 
     // ================================================================ Diagnóstico (en Ajustes)
@@ -705,6 +744,7 @@
     window.__binflow = { state: st, go: go, refreshHome: refreshHome };
     render();
     refreshHome();
+    checkReloadOutcome();
     checkUpdate();
     ensureCategories().catch(function() { /* sin Premiere: se pedirá al analizar */ });
 }());

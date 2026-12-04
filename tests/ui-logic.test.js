@@ -264,7 +264,7 @@ function allText(info) { return JSON.stringify(info); }
         assert.strictEqual(u.pill, 'Hay una versión nueva: 2.5.9');
         assert.deepStrictEqual(u.versions.map(function (v) { return v.version; }), ['2.5.9', '2.5.5']);
         assert.strictEqual(u.empty, false);
-        assert.ok(/copia de la versión actual/.test(u.note) && /cerrar Premiere/.test(u.note));
+        assert.ok(/copia de la versión actual/.test(u.note) && /recargar el panel/.test(u.note));
         assert.strictEqual(UI.updateInfo({ latest: { version: '2.6.0' }, changelog: [] }, '2.5.0').empty, true);
         // Al día, sin red o con error al comprobar: ningún texto (ni «estás al día»).
         assert.strictEqual(UI.updateMessage('current', '2.5.0'), '');
@@ -274,6 +274,21 @@ function allText(info) { return JSON.stringify(info); }
         assert.ok(/data-act="update-view"/.test(src) && /r\.status === 'available'/.test(src), 'la franja solo sale con status available');
         assert.ok(/Tu versión sigue igual/.test(UI.updateMessage('failed', 'sha256 mal')));
         assert.ok(/Tu versión sigue igual\. \(Sin permiso/.test(UI.updateMessage('failed', 'EACCES: x')));
+    });
+
+    await test('v2.6.0 recarga del panel: textos tras instalar y control tras recargar', function () {
+        var ok = UI.installedInfo({ version: '2.6.1', restartRequired: false });
+        assert.strictEqual(ok.canReload, true);
+        assert.ok(/Recargar panel/.test(ok.sub) && /sigue mostrando la versión anterior, cierra Premiere/.test(ok.note), 'no promete que la recarga baste');
+        var restart = UI.installedInfo({ version: '2.6.1', restartRequired: true });
+        assert.strictEqual(restart.canReload, false);
+        assert.ok(/Reinicia Premiere para terminar/.test(restart.sub));
+        assert.strictEqual(UI.reloadOutcome(null, '2.6.0'), null, 'sin recarga pendiente no hay aviso');
+        assert.strictEqual(UI.reloadOutcome('2.6.1', '2.6.1'), null, 'la recarga cogió la versión nueva');
+        var stale = UI.reloadOutcome('2.6.1', '2.6.0');
+        assert.deepStrictEqual([stale.version, stale.restartRequired], ['2.6.1', true], 'la recarga no bastó: pide reiniciar');
+        var ui = UI.installedInfo(stale);
+        assert.ok(/Reinicia Premiere/.test(ui.sub) && !ui.canReload);
     });
 
     console.log('\n' + passed + ' pruebas correctas' + (process.exitCode ? ' — HAY FALLOS' : ''));

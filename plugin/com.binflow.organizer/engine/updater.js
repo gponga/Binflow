@@ -251,6 +251,16 @@ function readManifest(dir) {
     return { id: id ? id[1] : null, version: ver ? ver[1] : null };
 }
 
+/** Texto del manifest sin los números de versión: si cambia algo más (paneles, hosts, rutas, tamaños), Premiere no lo coge con solo recargar. */
+function manifestKey(text) {
+    return String(text || '').replace(/(ExtensionBundleVersion|Version)="[^"]*"(?=[^>]*>)/g, function (m, name) { return name === 'ExtensionBundleVersion' ? 'ExtensionBundleVersion="*"' : m; })
+        .replace(/(<Extension Id="[^"]*") Version="[^"]*"/g, '$1 Version="*"').replace(/\s+/g, ' ').trim();
+}
+
+function manifestChanged(dirA, dirB) {
+    return manifestKey(fs.readFileSync(path.join(dirA, 'CSXS', 'manifest.xml'), 'utf8')) !== manifestKey(fs.readFileSync(path.join(dirB, 'CSXS', 'manifest.xml'), 'utf8'));
+}
+
 function checkRequired(dir) {
     var missing = [];
     REQUIRED_FILES.forEach(function (f) { if (!fs.existsSync(path.join(dir, f))) missing.push(f); });
@@ -312,7 +322,7 @@ async function installUpdate(info, opts) {
     var work = fs.mkdtempSync(path.join(opts.tmpRoot || os.tmpdir(), 'binflow-update-'));
     var staging = path.join(parent, '.' + path.basename(installDir) + '.nuevo.' + process.pid + '.' + stamp());
     var backup = path.join(parent, '.' + path.basename(installDir) + '.anterior.' + current.version + '.' + stamp());
-    var swapped = false, movedOld = false;
+    var swapped = false, movedOld = false, restartRequired = false;
     try {
         // 1) Descargar y comprobar sha256.
         progress('Descargando…');
@@ -345,6 +355,8 @@ async function installUpdate(info, opts) {
         var why = diffTrees(src, staging);
         if (why) throw new Error('La copia no es idéntica al paquete (' + why + '). No se ha cambiado nada.');
 
+        restartRequired = manifestChanged(installDir, src);
+
         // 5) Sustitución: la anterior solo se aparta, nunca se borra antes de tener la nueva en su sitio.
         fs.renameSync(installDir, backup); movedOld = true;
         if (opts.hooks && opts.hooks.afterBackup) opts.hooks.afterBackup();
@@ -375,7 +387,7 @@ async function installUpdate(info, opts) {
             if (n.indexOf('.' + path.basename(installDir) + '.anterior.') === 0 && full !== backup) rmrf(full);
         });
     } catch (ignore) { /* limpieza opcional */ }
-    return { ok: true, version: info.version, backupDir: backup };
+    return { ok: true, version: info.version, backupDir: backup, restartRequired: restartRequired };
 }
 
 module.exports = {
@@ -384,5 +396,7 @@ module.exports = {
     allowUrl: allowUrl,
     parseLatest: parseLatest,
     checkForUpdate: checkForUpdate,
-    installUpdate: installUpdate
+    installUpdate: installUpdate,
+    manifestKey: manifestKey,
+    manifestChanged: manifestChanged
 };

@@ -20,7 +20,7 @@ var passed = 0, n = 0;
 function write(file, content) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); }
 function dir(name) { var d = path.join(base, name); fs.mkdirSync(d, { recursive: true }); return d; }
 function snap(proj, prproj, items, cats) {
-    return { projectPath: path.join(proj, prproj), projectFolder: proj, assetsFolderName: '01 Assets', categories: cats || CATS, items: items };
+    return { projectPath: path.join(proj, prproj), projectFolder: proj, assetsFolderName: '_Assets', categories: cats || CATS, items: items };
 }
 function media(id, file, bin) { return { nodeId: id, name: path.basename(file), kind: 'media', mediaPath: file, binPath: bin || [] }; }
 async function run(plan) { var r = await engine.execute(plan); engine.finalizeSession(r.sessionDir); return r; }
@@ -47,7 +47,7 @@ async function test(name, fn) {
         var u = await engine.undo(pa.logDir, path.join(A, 'A.prproj'));
         assert.ok(u.relinks.every(function (r) { return r.nodeId === 'a'; }));
         assert.ok(fs.existsSync(path.join(A, 'raw/a.mp4')));
-        assert.ok(fs.existsSync(path.join(B, '01 Assets/Videos/b.mp4')), 'B sigue organizado');
+        assert.ok(fs.existsSync(path.join(B, 'Proyecto/_Assets/Videos/b.mp4')), 'B sigue organizado');
         await assert.rejects(function () { return engine.undo(pa.logDir, path.join(B, 'B.prproj')); }, /No hay una organización/);
     });
 
@@ -134,10 +134,11 @@ async function test(name, fn) {
         assert.ok(u.failed.some(function (f) { return /fuera de assets/.test(f.message); }));
     });
 
-    await test('#9 «01 Assets» como enlace simbólico hacia fuera: bloqueado', async function () {
+    await test('#9 «_Assets» como enlace simbólico hacia fuera: bloqueado', async function () {
         var P = dir('h9'), outside = dir('h9-fuera');
         write(path.join(P, 'P.prproj'), 'x'); write(path.join(P, 'a.mp4'), 'a');
-        fs.symlinkSync(outside, path.join(P, '01 Assets'));
+        fs.mkdirSync(path.join(P, 'Proyecto'), { recursive: true });
+        fs.symlinkSync(outside, path.join(P, 'Proyecto', '_Assets'));
         var plan = await engine.buildPlan(snap(P, 'P.prproj', [media('a', path.join(P, 'a.mp4'))]));
         assert.strictEqual(plan.blocked, true);
         assert.ok(/enlace simbólico/.test(plan.blockReason));
@@ -146,8 +147,8 @@ async function test(name, fn) {
     await test('#9b subcarpeta de assets como symlink: la operación falla sin sacar archivos', async function () {
         var P = dir('h9b'), outside = dir('h9b-fuera');
         write(path.join(P, 'P.prproj'), 'x'); write(path.join(P, 'a.mp4'), 'a');
-        fs.mkdirSync(path.join(P, '01 Assets'));
-        fs.symlinkSync(outside, path.join(P, '01 Assets', 'Videos'));
+        fs.mkdirSync(path.join(P, 'Proyecto', '_Assets'), { recursive: true });
+        fs.symlinkSync(outside, path.join(P, 'Proyecto', '_Assets', 'Videos'));
         var plan = await engine.buildPlan(snap(P, 'P.prproj', [media('a', path.join(P, 'a.mp4'))]));
         var r = await engine.execute(plan);
         assert.strictEqual(r.errors.length, 1);
@@ -159,8 +160,8 @@ async function test(name, fn) {
         var P = dir('h10');
         write(path.join(P, 'P.prproj'), 'x');
         write(path.join(P, 'x.mp4'), 'IGUAL');
-        write(path.join(P, '01 Assets', 'Videos', 'x.mp4'), 'IGUAL');
-        var s = snap(P, 'P.prproj', [media('x', path.join(P, 'x.mp4')), media('f', path.join(P, '01 Assets/Videos/x.mp4'), ['Brutos'])]);
+        write(path.join(P, 'Proyecto', '_Assets', 'Videos', 'x.mp4'), 'IGUAL');
+        var s = snap(P, 'P.prproj', [media('x', path.join(P, 'x.mp4')), media('f', path.join(P, 'Proyecto/_Assets/Videos/x.mp4'), ['Brutos'])]);
         var r = await run(await engine.buildPlan(s));
         r.relinks.forEach(function (rl) { assert.ok(fs.existsSync(rl.to), rl.nodeId + ' offline: ' + rl.to); });
     });
@@ -208,7 +209,7 @@ async function test(name, fn) {
         write(path.join(P, 'P.prproj'), 'x'); write(path.join(P, 'c.wav.binflow-partial'), 'mio');
         var plan = await engine.buildPlan(snap(P, 'P.prproj', []));
         await run(plan);
-        assert.ok(fs.existsSync(path.join(P, '01 Assets', '_No usados', 'Z_Others', 'c.wav.binflow-partial')));
+        assert.ok(fs.existsSync(path.join(P, 'Proyecto', '_Assets', '_No usados', 'Z_Others', 'c.wav.binflow-partial')));
     });
 
     await test('#18 si no se puede borrar el origen, no queda el archivo duplicado', async function () {

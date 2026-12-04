@@ -23,16 +23,33 @@ var SEQUENCES = '_Secuencias';
 var EMPTY_BIN = '(Carpetas Vacias)';
 var OTHERS = 'Z_Others';
 var UNUSED_DIR = '_No usados';
+// v2.6.0: la carpeta de trabajo queda con _Final + Proyecto. Dentro de Proyecto/: el .prproj, LOG/ y _Assets/<categorías>.
+var PROJECT_DIR = 'Proyecto';
+var DEFAULT_ASSETS = '_Assets';
+var LEGACY_ASSETS = ['01 Assets']; // nombre de assets de v2.5.0 y anteriores: si ya existe en disco se respeta
+var LUT_DIR = 'LUT';
+// Máscaras de Premiere: las carga un efecto, no son ítems del panel Proyecto; nunca son «no usadas».
+var MASK_DIR = 'Mascaras';
+var MASK_EXTENSIONS = ['prm', 'prmf', 'mask'];
+var LUT_EXTENSIONS = ['cube', 'look', '3dl', 'lut', 'itx', 'csp', 'mga', 'm3d'];
 var DOMINANCE = 0.8;
 var MAX_FILES = 50000;
 
+// Carpetas que Premiere crea junto al .prproj (y cachés): se quedan donde están, no se analizan, no cuentan como «no usados».
+// Además se ignora cualquier carpeta cuyo nombre empiece por «Adobe Premiere Pro » (Auto-Save, Audio/Video Previews, Captured Audio/Video…).
 var SKIP_DIRS = [
     'adobe premiere pro auto-save', 'adobe premiere pro video previews', 'adobe premiere pro audio previews',
-    'adobe premiere pro preview files', 'media cache', 'media cache files', 'peak files', 'premieretemp',
-    'capture audio', 'capture video', 'premiere composer files',
+    'adobe premiere pro preview files', 'adobe premiere pro captured audio', 'adobe premiere pro captured video',
+    'media cache', 'media cache files', 'peak files', 'premieretemp',
+    'capture audio', 'capture video', 'captured audio', 'captured video', 'premiere composer files', 'auto-save',
     'log', 'logs', '_final', '_finales', '_previo', '_previos', 'exportaciones'
 ];
-var SKIP_EXTENSIONS = ['prproj', 'pek', 'cfa', 'prv', 'ims', 'mcdb', 'pkf'];
+var PREMIERE_DIR_PREFIX = 'adobe premiere pro ';
+// Archivos que Premiere crea junto al .prproj o junto a los medios: ni se mueven, ni se copian, ni son «no usados».
+// pek/cfa/ims/mcdb/pkf/prv = cachés de audio e imagen; bak = copia .prproj.bak; prlock/lock = bloqueo del proyecto abierto.
+var SKIP_EXTENSIONS = ['prproj', 'pek', 'cfa', 'prv', 'ims', 'mcdb', 'pkf', 'bak', 'prlock', 'lock'];
+// Copias automáticas sueltas: «Proyecto-2026-11-30_10-20-30.prproj».
+var AUTOSAVE_PROJECT = /-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.prproj$/i;
 // Archivos de trabajo que suelen exportarse a otro formato (logo.psd → logo.png): regla «fuente».
 var SOURCE_EXTENSIONS = ['psd', 'psb', 'ai', 'eps', 'aep', 'aepx', 'c4d', 'blend', 'afphoto', 'afdesign', 'sketch', 'fig', 'xcf', 'kra', 'indd', 'prproj', 'drp', 'mogrt', 'tif', 'tiff', 'exr', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'raw'];
 // Carpetas donde suele guardarse el .prproj dentro de un trabajo (Trabajo/Premiere/x.prproj).
@@ -83,19 +100,37 @@ function decodeXml(value) {
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
 
-/** Rutas de medios que usa otro .prproj (gzip o XML plano). Lanza si no se puede leer. */
-function readProjectMediaPaths(file) {
+/** Contenido de un .prproj (gzip o XML plano) como texto. Lanza si no se puede leer. */
+function readProjectXml(file) {
     var size = fs.statSync(file).size;
     if (size > 300 * 1024 * 1024) throw new Error('demasiado grande para analizarlo');
     var raw = fs.readFileSync(file);
     if (raw[0] === 0x1f && raw[1] === 0x8b) raw = zlib.gunzipSync(raw, { maxOutputLength: 512 * 1024 * 1024 });
-    var xml = raw.toString('utf8');
+    return raw.toString('utf8');
+}
+
+function mediaPathsFromXml(xml) {
     var re = /<ActualMediaFilePath>([\s\S]*?)<\/ActualMediaFilePath>/g, m, out = [];
     while ((m = re.exec(xml))) {
         var value = decodeXml(m[1].trim());
         if (value) out.push(value);
     }
     return out;
+}
+
+/** Rutas de medios que usa otro .prproj (gzip o XML plano). Lanza si no se puede leer. */
+function readProjectMediaPaths(file) { return mediaPathsFromXml(readProjectXml(file)); }
+
+function isMask(name) { return MASK_EXTENSIONS.indexOf(extOf(name)) !== -1; }
+
+function isLut(name) { return LUT_EXTENSIONS.indexOf(extOf(name)) !== -1; }
+
+/** ¿El texto del proyecto (en minúsculas) menciona este archivo? Rutas con %20, &amp; o separadores distintos también cuentan por el nombre. */
+function mentionsFile(xmlLower, name) {
+    var n = String(name || '').normalize('NFC').toLowerCase();
+    if (!n) return false;
+    return xmlLower.indexOf(n) !== -1 || xmlLower.indexOf(n.normalize('NFD')) !== -1 ||
+        xmlLower.indexOf(n.replace(/ /g, '%20')) !== -1 || xmlLower.indexOf(n.replace(/&/g, '&amp;')) !== -1;
 }
 
 /** N14: «plate.0001.exr» → { prefix: 'plate.', digits: '0001', ext: 'exr' } (null si no acaba en número). */
@@ -137,6 +172,16 @@ function fileCategories(categories) {
     Object.keys(categories || {}).forEach(function (name) {
         if (name !== SEQUENCES && name !== EMPTY_BIN) result.push({ name: name, exts: (categories[name] || []).map(function (e) { return String(e).toLowerCase().replace(/^\./, ''); }) });
     });
+    // LUTs: categoría implícita para ajustes guardados que no la traen (v2.5.0 y plantillas propias).
+    var claimed = {};
+    result.forEach(function (c) { c.exts.forEach(function (e) { claimed[e] = true; }); });
+    var freeMasks = MASK_EXTENSIONS.filter(function (e) { return !claimed[e]; });
+    if (freeMasks.length && !result.some(function (c) { return c.name.toLowerCase() === MASK_DIR.toLowerCase(); })) result.push({ name: MASK_DIR, exts: freeMasks });
+    var hasLutCat = result.some(function (c) { return c.name.toLowerCase() === LUT_DIR.toLowerCase(); });
+    if (!hasLutCat) {
+        var free = LUT_EXTENSIONS.filter(function (e) { return !claimed[e]; });
+        if (free.length) result.push({ name: LUT_DIR, exts: free });
+    }
     return result;
 }
 
@@ -281,9 +326,65 @@ function shouldSkipDir(assetsDir, skipAll) {
         if (name.charAt(0) === '.') return true;
         if (/^Profile-/i.test(name)) return true; // perfil de Premiere (preferencias, layouts)
         if (/\.(app|bundle|fcpbundle|photoslibrary)$/i.test(name)) return true;
-        if (SKIP_DIRS.indexOf(name.toLowerCase()) !== -1) return true;
+        var lower = name.normalize('NFC').toLowerCase();
+        if (SKIP_DIRS.indexOf(lower) !== -1) return true;
+        if (lower.indexOf(PREMIERE_DIR_PREFIX) === 0) return true; // «Adobe Premiere Pro …»: lo crea Premiere junto al proyecto
         return false;
     };
+}
+
+// ---------------------------------------------------------------- ESTRUCTURA (v2.6.0)
+
+function isDirSync(p) { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } }
+
+/** ¿Es la carpeta fija «Proyecto»? */
+function isProyectoDir(dir) { return path.basename(String(dir || '')).normalize('NFC').toLowerCase() === PROJECT_DIR.toLowerCase(); }
+
+/**
+ * Dónde cuelgan los assets.
+ *   'new'      <Proyecto>/<assetsName>            estructura de v2.6.0
+ *   'previous' <Proyecto>/<nombre antiguo>        v2.6.0 con «01 Assets» ya organizado dentro de Proyecto/
+ *   'legacy'   <carpeta>/<nombre>                 v2.5.0: assets en la raíz y sin Proyecto/
+ * Lo que ya existe en disco se respeta; nunca se migra solo. proyectoDir = la carpeta «Proyecto» (existente o prevista).
+ */
+function resolveAssets(projectFolder, proyectoDir, assetsName, inside) {
+    var names = [assetsName].concat(LEGACY_ASSETS.filter(function (n) { return n !== assetsName; }));
+    for (var i = 0; i < names.length; i++) {
+        if (isDirSync(path.join(proyectoDir, names[i]))) return { layout: i === 0 ? 'new' : 'previous', assetsDir: path.join(proyectoDir, names[i]) };
+    }
+    if (!inside && !isDirSync(proyectoDir)) {
+        for (var j = 0; j < names.length; j++) {
+            if (isDirSync(path.join(projectFolder, names[j]))) return { layout: 'legacy', assetsDir: path.join(projectFolder, names[j]) };
+        }
+    }
+    return { layout: 'new', assetsDir: path.join(proyectoDir, assetsName) };
+}
+
+/** Compatibilidad: 'legacy' si la carpeta tiene assets en la raíz y no existe Proyecto/; si no, 'new'. */
+function detectLayout(projectFolder, assetsName) {
+    var r = resolveAssets(projectFolder, path.join(projectFolder, PROJECT_DIR), safeSegment(assetsName || DEFAULT_ASSETS), false);
+    return r.layout === 'legacy' ? 'legacy' : 'new';
+}
+
+/**
+ * Carpeta de LOG de un .prproj. Prefiere la que ya existe para que Deshacer encuentre las sesiones de cualquier versión:
+ *   .prproj dentro de «Proyecto/»  →  Proyecto/LOG/<proyecto>   (junto al .prproj)
+ *   si no: <carpeta>/Proyecto/LOG/<proyecto> (v2.6.0 anterior), <carpeta>/LOG/<proyecto> (v2.5.0).
+ * opts: { projectFolder, layout }.
+ */
+function logDirFor(projectPath, opts) {
+    opts = opts || {};
+    var dir = projectPath ? path.dirname(path.resolve(projectPath)) : path.resolve(opts.projectFolder || '.');
+    var stem = safeSegment(path.basename(String(projectPath || PROJECT_DIR)).replace(/\.prproj$/i, ''));
+    if (isProyectoDir(dir)) return path.join(dir, 'LOG', stem);
+    var fresh = path.join(dir, PROJECT_DIR, 'LOG', stem), old = path.join(dir, 'LOG', stem);
+    if (fs.existsSync(fresh)) return fresh;
+    if (fs.existsSync(old)) return old;
+    if (opts.layout === 'legacy') return old;
+    // «organizar desde la carpeta superior»: la carpeta de trabajo no es la del .prproj; no se crea un Proyecto/ suelto allí.
+    if (opts.projectFolder && fsu.key(path.resolve(opts.projectFolder)) !== fsu.key(dir)) return old;
+    if (!opts.layout && LEGACY_ASSETS.some(function (n) { return isDirSync(path.join(dir, n)); }) && !isDirSync(path.join(dir, PROJECT_DIR))) return old;
+    return fresh;
 }
 
 function shouldSkipFile(name) {
@@ -301,13 +402,26 @@ async function buildPlan(snapshot, options) {
     options = options || {};
     if (!snapshot || !snapshot.projectFolder) throw new Error('Snapshot sin carpeta de proyecto.');
     var projectFolder = path.resolve(snapshot.projectFolder);
+    // v2.6.0: el .prproj va dentro de «Proyecto/». Si está ahí, la carpeta de trabajo es la superior (_Final + Proyecto).
+    var prprojDir = snapshot.projectPath ? path.dirname(path.resolve(snapshot.projectPath)) : null;
+    var inside = !!prprojDir && isProyectoDir(prprojDir) &&
+        (fsu.key(projectFolder) === fsu.key(prprojDir) || fsu.key(projectFolder) === fsu.key(path.dirname(prprojDir)));
+    var proyectoDir, promoted = false;
+    if (inside) {
+        var parentDir = path.dirname(prprojDir);
+        if (!isUnsafeRoot(parentDir)) { promoted = fsu.key(projectFolder) !== fsu.key(parentDir); projectFolder = parentDir; proyectoDir = prprojDir; }
+        else { projectFolder = prprojDir; proyectoDir = prprojDir; } // Proyecto/ en la raíz de un disco: sin carpeta superior segura
+    } else {
+        proyectoDir = path.join(projectFolder, PROJECT_DIR);
+    }
     // APFS con distinción de mayúsculas: se comprueba en la carpeta real en vez de asumirlo por el sistema.
     fsu.setCaseSensitive(fsu.detectCaseSensitive(projectFolder));
-    var assetsName = safeSegment(snapshot.assetsFolderName || '01 Assets');
-    var assetsDir = path.join(projectFolder, assetsName);
-    var projectStem = path.basename(String(snapshot.projectPath || 'Proyecto')).replace(/\.prproj$/i, '');
-    // LOG dentro de la carpeta del proyecto y separado por .prproj: nunca se mezcla con otros proyectos.
-    var logDir = path.join(snapshot.projectPath ? path.dirname(path.resolve(snapshot.projectPath)) : projectFolder, 'LOG', safeSegment(projectStem));
+    var assetsName = safeSegment(snapshot.assetsFolderName || DEFAULT_ASSETS);
+    var resolved = resolveAssets(projectFolder, proyectoDir, assetsName, inside);
+    var layout = resolved.layout, assetsDir = resolved.assetsDir;
+    if (layout === 'legacy') proyectoDir = projectFolder;
+    // LOG separado por .prproj (nunca se mezcla con otros proyectos); junto al .prproj si está en Proyecto/.
+    var logDir = logDirFor(snapshot.projectPath, { projectFolder: projectFolder, layout: layout });
     var cats = fileCategories(snapshot.categories);
     var categoryNames = Object.keys(snapshot.categories || {});
     if (categoryNames.indexOf(OTHERS) === -1) categoryNames.push(OTHERS);
@@ -321,6 +435,9 @@ async function buildPlan(snapshot, options) {
         projectFolder: projectFolder,
         assetsDir: assetsDir,
         logDir: logDir,
+        layout: layout,
+        proyectoDir: proyectoDir,
+        prprojInProyecto: inside,
         ops: [],
         items: [],
         binMoves: [],
@@ -337,6 +454,12 @@ async function buildPlan(snapshot, options) {
         blocked: false,
         blockReason: ''
     };
+
+    // Avisos de estructura (no cambian lo que se hace; el proyecto se organiza igual).
+    if (layout === 'legacy') plan.warnings.push('Este proyecto ya está organizado con la estructura antigua («' + path.basename(assetsDir) + '» en la raíz). Se mantiene tal cual y no se mueve nada a «' + PROJECT_DIR + '». Los proyectos nuevos usan «' + PROJECT_DIR + '/' + DEFAULT_ASSETS + '».');
+    else if (layout === 'previous') plan.warnings.push('Este proyecto ya está organizado en «' + PROJECT_DIR + '/' + path.basename(assetsDir) + '». Se mantiene tal cual; los proyectos nuevos usan «' + PROJECT_DIR + '/' + DEFAULT_ASSETS + '».');
+    if (inside && promoted) plan.warnings.push('El proyecto está dentro de «' + PROJECT_DIR + '»: se organiza desde la carpeta superior «' + path.basename(projectFolder) + '» (la que tiene _Final y ' + PROJECT_DIR + ').');
+    if (!inside && layout !== 'legacy' && snapshot.projectPath) plan.warnings.push('El proyecto no está dentro de «' + PROJECT_DIR + '»: no se mueve (Premiere lo tiene abierto). Cuando acabes, guárdalo dentro de «' + PROJECT_DIR + '» con «Guardar como» y la carpeta quedará solo con _Final y ' + PROJECT_DIR + '.');
 
     // N19: los BINs se calculan antes de los bloqueos para que el modo «solo BINs» vea el plan y el motivo.
     var bins = assignBins(items, cats, categoryNames);
@@ -368,7 +491,8 @@ async function buildPlan(snapshot, options) {
     var projectFiles = [];
     var walkErrors = [];
     var skipFile = function (name, full) {
-        if (extOf(name) === 'prproj') projectFiles.push(full);
+        // Las copias automáticas sueltas («…-2026-11-30_10-20-30.prproj») son de Premiere: no son versiones del proyecto.
+        if (extOf(name) === 'prproj' && !AUTOSAVE_PROJECT.test(name)) projectFiles.push(full);
         return shouldSkipFile(name);
     };
     // N15: en una carpeta de Premiere (.../Adobe/Premiere Pro/<versión>/) lo que cuelga del proyecto son
@@ -394,6 +518,22 @@ async function buildPlan(snapshot, options) {
         return plan;
     }
 
+    if (inside && promoted) {
+        var extras = [];
+        try { extras = fs.readdirSync(projectFolder).filter(function (n) { return n.charAt(0) !== '.' && n !== PROJECT_DIR && n.toLowerCase() !== '_final'; }); } catch (ignore) {}
+        if (extras.length) plan.confirmations.push('En «' + path.basename(projectFolder) + '», además de _Final y ' + PROJECT_DIR + ', hay: ' + extras.slice(0, 5).join(', ') + (extras.length > 5 ? '…' : '') + '. Lo que no use el proyecto irá a «' + UNUSED_DIR + '».');
+    }
+
+    // --- LUTs: Lumetri guarda la ruta del LUT dentro del .prproj, no como ítem del panel. Si el proyecto guardado
+    // (o una versión suya) menciona el archivo, NO se toca; si no se puede leer el proyecto, tampoco.
+    var lutFiles = files.filter(function (f) { return isLut(f.name); });
+    var lutUsed = {}, lutUnknown = false;
+    function scanLuts(xml) {
+        if (!lutFiles.length) return;
+        var low = xml.toLowerCase();
+        lutFiles.forEach(function (f) { if (mentionsFile(low, f.name)) lutUsed[fsu.key(f.path)] = true; });
+    }
+
     // --- Otros proyectos de Premiere dentro de la carpeta
     var currentKey = fsu.key(snapshot.projectPath || '');
     var currentDir = snapshot.projectPath ? path.dirname(path.resolve(snapshot.projectPath)) : projectFolder;
@@ -412,7 +552,9 @@ async function buildPlan(snapshot, options) {
             if (!fsu.isWithin(currentDir, workRoot)) { excludedRoots.push(workRoot); info.excluded = workRoot; }
         }
         try {
-            readProjectMediaPaths(file).forEach(function (p) { siblingRefs[fsu.key(p)] = path.basename(file); });
+            var siblingXml = readProjectXml(file);
+            mediaPathsFromXml(siblingXml).forEach(function (p) { siblingRefs[fsu.key(p)] = path.basename(file); });
+            scanLuts(siblingXml);
         } catch (e) {
             info.error = e.message;
             unreadableProjects.push(info);
@@ -433,9 +575,10 @@ async function buildPlan(snapshot, options) {
 
     // N16: lo que el .prproj guardado referencia (proxies y rutas de medios) cuenta como usado: no se mueve.
     var ownRefs = {};
+    if (!snapshot.projectPath || !fs.existsSync(snapshot.projectPath)) lutUnknown = true;
     if (snapshot.projectPath && fs.existsSync(snapshot.projectPath)) {
-        try { readProjectMediaPaths(snapshot.projectPath).forEach(function (p) { ownRefs[fsu.key(p)] = true; }); }
-        catch (e) { plan.warnings.push('No se pudo leer el proyecto guardado (' + e.message + '): no se puede comprobar qué más usa, además de los medios del panel.'); }
+        try { var ownXml = readProjectXml(snapshot.projectPath); mediaPathsFromXml(ownXml).forEach(function (p) { ownRefs[fsu.key(p)] = true; }); scanLuts(ownXml); }
+        catch (e) { lutUnknown = true; plan.warnings.push('No se pudo leer el proyecto guardado (' + e.message + '): no se puede comprobar qué más usa, además de los medios del panel.'); }
     }
     (snapshot.proxyPaths || []).forEach(function (p) { if (p) ownRefs[fsu.key(p)] = true; });
 
@@ -473,6 +616,7 @@ async function buildPlan(snapshot, options) {
         var v = sizeLog[fsu.key(p)];
         return typeof v === 'number' ? v : null;
     }
+    var proxyHandled = {};     // proxies ya planificados (dos ítems pueden compartir uno)
     var plannedByKey = {};     // clave de origen → destino previsto
     var groupDirMap = {};      // carpeta origen → carpeta destino (solo grupos)
     var groupDirConflict = {};
@@ -545,11 +689,41 @@ async function buildPlan(snapshot, options) {
         }
         // Con moveManual Premiere no puede re-enlazarlos (changeMediaPath): no se envían re-enlaces para ellos.
         if (manual && moveManual) op.noRelink = true;
+
+        // Proxy: viaja con su original y queda en SU misma carpeta; nunca se mueve solo ni se deja uno sin el otro.
+        var proxyOp = null;
+        var proxyPath = null;
+        ref.items.forEach(function (it) { if (!proxyPath && it.proxyPath) proxyPath = path.resolve(it.proxyPath); });
+        if (proxyPath && !manual && op.type !== 'keep' && !proxyHandled[fsu.key(proxyPath)]) {
+            proxyHandled[fsu.key(proxyPath)] = true;
+            var pk = fsu.key(proxyPath);
+            var originalFinal = op.type === 'none' ? source : op.dest;
+            var proxyDest = path.join(path.dirname(originalFinal), path.basename(proxyPath));
+            referencedKeys[pk] = true; // el proxy lo usa el proyecto: nunca es «no usado»
+            if (pk === fsu.key(proxyDest)) {
+                // Ya está junto al original: nada que hacer.
+            } else if (byKey[pk] || (await fsu.exists(proxyPath))) {
+                var pInfo = byKey[pk];
+                var pExternal = !pInfo && !fsu.isWithin(proxyPath, projectFolder);
+                if (!pInfo && !pExternal) {
+                    // Dentro de una carpeta protegida (cachés, _Final, LOG…): no se mueve, y entonces el original tampoco: no se separan.
+                    if (op.type !== 'none') plan.warnings.push('«' + path.basename(source) + '» no se mueve porque su proxy («' + path.basename(proxyPath) + '») está en una carpeta que BinFlow no toca. Se quedan juntos donde están.');
+                    op.type = 'none'; op.dest = source;
+                } else {
+                    var pSize = pInfo ? pInfo.size : (await fsu.stat(proxyPath)).size;
+                    proxyOp = { type: pExternal ? 'copy' : 'move', reason: 'proxy', source: proxyPath, dest: proxyDest, category: op.category, nodeIds: [], proxyNodeIds: nodeIds, size: pSize, state: pExternal ? 'external' : 'internal', manual: false };
+                    if (op.type === 'move' || op.type === 'copy') { proxyOp.pairId = 'p' + r; op.pairId = 'p' + r; }
+                }
+            } else {
+                plan.warnings.push('El proxy de «' + path.basename(source) + '» no se encuentra en su ruta («' + proxyPath + '»); no se toca.');
+            }
+        }
         if (keepManual) plan.manual.push({ name: path.basename(source), path: source, dest: op.dest, type: op.type, offline: false, moved: false });
         else if (manual && (op.type === 'move' || op.type === 'copy')) {
             // move: el original deja de estar donde Premiere lo busca (sin conexión). copy: el proyecto sigue apuntando al original.
             plan.manual.push({ name: path.basename(source), path: source, dest: op.dest, type: op.type, offline: op.type === 'move', moved: true });
         }
+        if (proxyOp) plan.ops.push(proxyOp); // primero el proxy: si falla, el original no se mueve
         if (op.type !== 'none') plan.ops.push(op);
 
         var plannedDest = op.type === 'none' || op.type === 'keep' ? source : op.dest;
@@ -631,6 +805,7 @@ async function buildPlan(snapshot, options) {
         frames.forEach(function (f) { referencedKeys[fsu.key(f.path)] = true; });
         if (clash.length) {
             plan.ops.splice(plan.ops.indexOf(main), 1);
+            if (main.pairId) plan.ops = plan.ops.filter(function (o) { return o.pairId !== main.pairId; }); // sin original no se mueve el proxy
             plan.warnings.push('Secuencia «' + seqName + '» (' + (frames.length + 1) + ' archivos): ya hay archivos (o otra secuencia del plan) con esos nombres en el destino. No se mueve y se deja donde está para no partirla.');
             plan.sequences.push({ name: seqName, count: frames.length + 1, moved: false, dir: srcDir });
             continue;
@@ -673,6 +848,17 @@ async function buildPlan(snapshot, options) {
             plan.unused.push({ name: f.name, source: f.path, dest: f.path, size: f.size, mtime: f.mtime, reason: 'carpeta de Premiere', category: categoryFor(f.name, cats) });
             return;
         }
+        if (isLut(f.name)) {
+            // LUT: a «LUT» salvo que el proyecto guardado lo mencione (Lumetri guarda la ruta ahí) o no se pueda comprobar.
+            if (lutUsed[k] || lutUnknown) {
+                plan.unused.push({ name: f.name, source: f.path, dest: f.path, size: f.size, mtime: f.mtime, reason: lutUsed[k] ? 'LUT en uso' : 'LUT sin comprobar', category: LUT_DIR });
+                return;
+            }
+            var lutDest = path.join(assetsDir, LUT_DIR, f.name);
+            plan.unused.push({ name: f.name, source: f.path, dest: lutDest, size: f.size, mtime: f.mtime, reason: 'lut', category: LUT_DIR });
+            if (fsu.key(lutDest) !== k) plan.ops.push({ type: 'move', reason: 'lut', source: f.path, dest: lutDest, category: LUT_DIR, nodeIds: [], size: f.size });
+            return;
+        }
         if (siblingRefs[k]) {
             // Lo usa otra versión del proyecto: se deja donde está para no dejarla offline.
             plan.unused.push({ name: f.name, source: f.path, dest: f.path, size: f.size, mtime: f.mtime, reason: 'otra versión', category: categoryFor(f.name, cats), usedBy: siblingRefs[k] });
@@ -681,6 +867,15 @@ async function buildPlan(snapshot, options) {
         if (fsu.isWithin(f.path, assetsDir)) {
             // Ya está en assets: se deja donde está, pero se informa.
             plan.unused.push({ name: f.name, source: f.path, dest: f.path, size: f.size, mtime: f.mtime, reason: 'ya en assets', category: categoryFor(f.name, cats) });
+            return;
+        }
+        // Máscara (.prm/.prmf/.mask): va a su categoría (Mascaras), nunca a «No usados».
+        if (isMask(f.name)) {
+            var maskCat = categoryFor(f.name, cats);
+            if (maskCat === OTHERS) maskCat = MASK_DIR;
+            var maskDest = path.join(assetsDir, safeCategory(maskCat), f.name);
+            plan.unused.push({ name: f.name, source: f.path, dest: maskDest, size: f.size, mtime: f.mtime, reason: 'mascara', category: maskCat });
+            if (fsu.key(maskDest) !== k) plan.ops.push({ type: 'move', reason: 'mascara', source: f.path, dest: maskDest, category: maskCat, nodeIds: [], size: f.size });
             return;
         }
         var dest = null, reason = null;
@@ -723,6 +918,13 @@ async function buildPlan(snapshot, options) {
         if (destSeen[dk]) plan.warnings.push('Mismo nombre en destino: ' + path.basename(op.dest) + ' (se añadirá un sufijo para no sobrescribir).');
         destSeen[dk] = true;
     });
+
+    var lutMoves = plan.ops.filter(function (op) { return op.reason === 'lut'; });
+    var lutKept = (plan.unused || []).filter(function (u) { return u.reason === 'LUT en uso' || u.reason === 'LUT sin comprobar'; });
+    if (lutMoves.length) plan.confirmations.push(lutMoves.length + ' LUT (' + lutMoves.slice(0, 3).map(function (o) { return path.basename(o.source); }).join(', ') + (lutMoves.length > 3 ? '…' : '') + ') se moverán a «' + LUT_DIR + '». El proyecto guardado no los menciona, pero Premiere guarda la ruta del LUT dentro del proyecto: si has aplicado alguno en Lumetri y no has guardado, guarda antes de continuar.');
+    var maskMoves = plan.ops.filter(function (op) { return op.reason === 'mascara'; });
+    if (maskMoves.length) plan.confirmations.push(maskMoves.length + ' máscara(s) (' + maskMoves.slice(0, 3).map(function (o) { return path.basename(o.source); }).join(', ') + (maskMoves.length > 3 ? '…' : '') + ') se moverán a «' + MASK_DIR + '». No son «sin uso»: las carga un efecto de Premiere. Si alguna deja de encontrarse, Deshacer la devuelve a su sitio.');
+    if (lutKept.length) plan.warnings.push(lutKept.length + ' LUT se quedan donde están (' + (lutUnknown ? 'no se pudo comprobar si el proyecto los usa' : 'el proyecto guardado los menciona') + '): ' + lutKept.slice(0, 3).map(function (u) { return u.name; }).join(', ') + (lutKept.length > 3 ? '…' : '') + '.');
 
     // Medios de ESTE proyecto que también usan otros proyectos: se moverán y allí quedarán offline.
     var versions = plan.otherProjects.filter(function (p) { return p.kind === 'version'; });
@@ -808,7 +1010,7 @@ async function findInternalCopy(source, size, byName) {
 }
 
 function summarize(plan) {
-    var s = { moves: 0, copies: 0, relinks: 0, kept: 0, unusedToFolder: 0, sequenceFiles: 0, sources: 0, groupFiles: 0, bytesToCopy: 0, binMoves: 0, items: plan.items.length };
+    var s = { moves: 0, copies: 0, relinks: 0, kept: 0, unusedToFolder: 0, sequenceFiles: 0, sources: 0, groupFiles: 0, proxies: 0, luts: 0, masks: 0, bytesToCopy: 0, binMoves: 0, items: plan.items.length };
     plan.ops.forEach(function (op) {
         if (op.type === 'move') s.moves++;
         if (op.type === 'copy') { s.copies++; s.bytesToCopy += op.size || 0; }
@@ -818,6 +1020,9 @@ function summarize(plan) {
         if (op.reason === 'fuente') s.sources++;
         if (op.reason === 'grupo') s.groupFiles++;
         if (op.reason === 'secuencia') s.sequenceFiles++;
+        if (op.reason === 'proxy') s.proxies++;
+        if (op.reason === 'lut') s.luts++;
+        if (op.reason === 'mascara') s.masks++;
     });
     plan.items.forEach(function (it) { if (it.targetBin.join('/') !== it.currentBin.join('/')) s.binMoves++; });
     s.unusedTotal = (plan.unused || []).length;
@@ -834,6 +1039,16 @@ module.exports = {
     fileCategories: fileCategories,
     isUnsafeRoot: isUnsafeRoot,
     isPremiereFolder: isPremiereFolder,
+    detectLayout: detectLayout,
+    logDirFor: logDirFor,
+    isProyectoDir: isProyectoDir,
+    PROJECT_DIR: PROJECT_DIR,
+    DEFAULT_ASSETS: DEFAULT_ASSETS,
+    LEGACY_ASSETS: LEGACY_ASSETS,
+    LUT_DIR: LUT_DIR,
+    MASK_DIR: MASK_DIR,
+    MASK_EXTENSIONS: MASK_EXTENSIONS,
+    LUT_EXTENSIONS: LUT_EXTENSIONS,
     UNUSED_DIR: UNUSED_DIR,
     SEQUENCES: SEQUENCES
 };
